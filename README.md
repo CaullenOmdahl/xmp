@@ -1,5 +1,9 @@
 # XMP — Cross-Runner Mod Package Standard (`.xmp`)
 
+<p align="center">
+  <img src="assets/standards.png" alt="How Standards Proliferate (xkcd #927)" width="620">
+</p>
+
 **XMP (`application/vnd.xmp+zip`)** is an open, runner-neutral packaging, dependency-resolution, lockfile, and binary capability specification for mods targeting Xbox-to-PC runtime harnesses, translation layers, and desktop mod launchers on Windows and Linux.
 
 - **Formal Specification (v1.0):** [`SPEC.md`](SPEC.md)
