@@ -301,15 +301,136 @@ impl PluginLockfile {
     }
 }
 
-/// Projects a POSIX host path (`/foo/bar`) to a Wine `Z:\foo\bar` guest path.
-pub fn project_wine_guest_path(posix_path: &str) -> String {
-    if posix_path.as_bytes().get(1) == Some(&b':') {
-        return posix_path.replace('/', "\\");
+/// Strips Win32 extended-length verbatim prefixes (`\\?\C:\...`, `//?/C:/...`,
+/// `\\?\UNC\server\share\...`, and `//?/UNC/server/share/...`) while leaving ordinary
+/// Windows drive, UNC, and POSIX paths unchanged.
+pub fn strip_windows_verbatim_prefix(path_str: &str) -> String {
+    let bytes = path_str.as_bytes();
+    let is_sep = |b: u8| b == b'\\' || b == b'/';
+    if bytes.len() >= 4
+        && is_sep(bytes[0])
+        && is_sep(bytes[1])
+        && bytes[2] == b'?'
+        && is_sep(bytes[3])
+    {
+        let rest = &path_str[4..];
+        let rest_bytes = rest.as_bytes();
+        if rest_bytes.len() >= 4
+            && rest_bytes[0..3].eq_ignore_ascii_case(b"UNC")
+            && is_sep(rest_bytes[3])
+        {
+            let tail = rest[4..].trim_start_matches(['\\', '/']);
+            return format!("\\\\{}", tail.replace('/', "\\"));
+        }
+        if rest_bytes.len() >= 2 && rest_bytes[0].is_ascii_alphabetic() && rest_bytes[1] == b':' {
+            return rest.to_string();
+        }
     }
-    let stripped = posix_path.trim_start_matches('/');
-    if stripped.is_empty() {
-        "Z:\\".to_string()
-    } else {
-        format!("Z:\\{}", stripped.replace('/', "\\"))
+    path_str.to_string()
+}
+
+/// Resolves a host path string into a clean Win64 PE (`pe-x86_64`) guest path:
+/// - Strips Win32 extended-length verbatim prefixes (`\\?\` and `\\?\UNC\`).
+/// - Preserves Windows drive-letter paths (`C:\...` or `C:/...`) and UNC network paths
+///   (`\\server\share\...` or `//server/share/...`) as native backslash Win32 paths
+///   without ever prepending `Z:\`.
+/// - Maps genuine POSIX absolute paths (`/home/...`, single leading `/` not followed by `/`)
+///   to Wine `Z:\home\...` guest paths.
+pub fn resolve_native_or_wine_guest_path(path_str: &str) -> String {
+    let stripped = strip_windows_verbatim_prefix(path_str);
+    let bytes = stripped.as_bytes();
+    let is_sep = |b: u8| b == b'\\' || b == b'/';
+
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let win = stripped.replace('/', "\\");
+        if win.len() == 2 {
+            return format!("{win}\\");
+        }
+        return win;
+    }
+
+    if bytes.len() >= 2
+        && is_sep(bytes[0])
+        && is_sep(bytes[1])
+        && bytes.get(2).is_none_or(|&b| !is_sep(b))
+    {
+        let tail = stripped.trim_start_matches(['\\', '/']);
+        return format!("\\\\{}", tail.replace('/', "\\"));
+    }
+
+    if bytes.first() == Some(&b'/') {
+        let rel = stripped.trim_start_matches('/');
+        if rel.is_empty() {
+            return "Z:\\".to_string();
+        }
+        return format!("Z:\\{}", rel.replace('/', "\\"));
+    }
+
+    stripped.replace('/', "\\")
+}
+
+/// Projects a POSIX host path (`/foo/bar`) to a Wine `Z:\foo\bar` guest path while
+/// preserving native Windows drive, verbatim, and UNC paths cleanly without `Z:\`.
+pub fn project_wine_guest_path(posix_path: &str) -> String {
+    resolve_native_or_wine_guest_path(posix_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_verbatim_drive_unc_and_wine_posix_paths_resolve_cleanly() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\C:\Users\Modder\AppData\Local\MiniXS"),
+            r"C:\Users\Modder\AppData\Local\MiniXS"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix("//?/C:/Users/Modder/AppData/Local/MiniXS"),
+            "C:/Users/Modder/AppData/Local/MiniXS"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\UNC\nas\mods\acme.sample"),
+            r"\\nas\mods\acme.sample"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix("//?/UNC/nas/mods/acme.sample"),
+            r"\\nas\mods\acme.sample"
+        );
+
+        assert_eq!(
+            resolve_native_or_wine_guest_path(r"C:\Users\Modder\mods\plugin.dll"),
+            r"C:\Users\Modder\mods\plugin.dll"
+        );
+        assert_eq!(
+            resolve_native_or_wine_guest_path("C:/Users/Modder/mods/plugin.dll"),
+            r"C:\Users\Modder\mods\plugin.dll"
+        );
+        assert_eq!(
+            project_wine_guest_path(r"\\?\C:\Users\Modder\mods\plugin.dll"),
+            r"C:\Users\Modder\mods\plugin.dll"
+        );
+        assert_eq!(
+            project_wine_guest_path("//?/C:/Users/Modder/mods/plugin.dll"),
+            r"C:\Users\Modder\mods\plugin.dll"
+        );
+        assert_eq!(
+            project_wine_guest_path(r"\\?\UNC\nas\mods\acme.sample\bin\plugin.dll"),
+            r"\\nas\mods\acme.sample\bin\plugin.dll"
+        );
+        assert_eq!(
+            resolve_native_or_wine_guest_path("//?/UNC/nas/mods/acme.sample/bin/plugin.dll"),
+            r"\\nas\mods\acme.sample\bin\plugin.dll"
+        );
+        assert_eq!(
+            resolve_native_or_wine_guest_path("//nas/mods/acme.sample/bin/plugin.dll"),
+            r"\\nas\mods\acme.sample\bin\plugin.dll"
+        );
+
+        assert_eq!(
+            project_wine_guest_path("/home/modder/.local/share/xmp/bin/plugin.dll"),
+            r"Z:\home\modder\.local\share\xmp\bin\plugin.dll"
+        );
+        assert_eq!(project_wine_guest_path("/"), r"Z:\");
     }
 }

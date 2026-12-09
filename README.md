@@ -3,7 +3,9 @@
 **XMP (`application/vnd.xmp+zip`)** is an open, runner-neutral packaging, dependency-resolution, lockfile, and binary capability specification for mods targeting Xbox-to-PC runtime harnesses, translation layers, and desktop mod launchers on Windows and Linux.
 
 - **Formal Specification (v1.0):** [`SPEC.md`](SPEC.md)
+- **Runner & Launcher Integration Guide (Rust / Win64 D3D12 / Vulkan / C++20):** [`INTEGRATION.md`](INTEGRATION.md)
 - **Zero-Dependency C11 / C++20 ABI Headers:** [`include/xmp_abi.h`](include/xmp_abi.h), [`include/xmp_services.h`](include/xmp_services.h)
+- **Safe Rust SDK & `#[repr(C)]` Host Bindings:** [`crates/xmp-core/`](crates/xmp-core/) (`xmp_core::abi`)
 - **JSON Schemas (Draft 2020-12):** [`schema/manifest.v1.schema.json`](schema/manifest.v1.schema.json), [`schema/plugins-lock.v1.schema.json`](schema/plugins-lock.v1.schema.json)
 - **Reference Examples:** [`examples/`](examples/)
 
@@ -35,7 +37,11 @@ XMP provides first-class interoperability across:
 ```text
 xmp/
 ├── SPEC.md                                    # Normative XMP v1.0 specification
+├── INTEGRATION.md                             # Step-by-step Runner & Launcher integration guide
 ├── LICENSE                                    # MIT License
+├── crates/
+│   ├── xmp-core/                              # Zero-unsafe Rust archive, resolver, linter & #[repr(C)] ABI
+│   └── xmp-cli/                               # Reference `xmp` validate/lint/pack/inspect/resolve CLI
 ├── include/
 │   ├── xmp_abi.h                              # Core C11/C++20 host table & plugin lifecycle exports
 │   └── xmp_services.h                         # 10 capability-gated runtime service vtables
@@ -105,6 +111,8 @@ See complete working examples in:
 
 ## Quickstart for Launcher Authors
 
+> **Full copy-paste Rust & C++20 walkthrough:** See [**`INTEGRATION.md` — Part 1: Launcher Integration**](INTEGRATION.md#part-1-launcher-integration-5-calls--eg-minixs-launcher).
+
 Launchers own package discovery, configuration UI generation, keybind collision arbitration, and dependency resolution:
 
 1. **Validate & Inspect Archives:** Verify ZIP path safety (§2.3), parse `manifest.toml` against [`schema/manifest.v1.schema.json`](schema/manifest.v1.schema.json), and verify entrypoint `sha256` digests.
@@ -115,6 +123,8 @@ Launchers own package discovery, configuration UI generation, keybind collision 
 ---
 
 ## Quickstart for Runner Authors
+
+> **Full Win64 D3D12 / Vulkan lifecycle & `LoadLibraryExW` walkthrough:** See [**`INTEGRATION.md` — Part 2: Runner Integration**](INTEGRATION.md#part-2-runner-integration-4-lifecycle-hooks--eg-minixs--larp).
 
 Runners execute a pre-resolved `plugins.lock.json` ([`schema/plugins-lock.v1.schema.json`](schema/plugins-lock.v1.schema.json)) without needing an embedded package manager or SAT solver:
 

@@ -16,9 +16,10 @@ use crate::archive::PackageSource;
 use crate::error::{Result, XmpError};
 use crate::graph::{topological_sort_packages, validate_relationships};
 use crate::lockfile::{
-    project_wine_guest_path, KeybindConflict, KeybindOwner, LockedPackage, LockedPatch,
-    LockedRunner, LockedTitle, LockedVfsMount, PluginLockfile, PluginState, ResolvedKeybind,
-    SaveProfileMode, SelectedEntrypoint, LOCKFILE_SCHEMA_VERSION,
+    resolve_native_or_wine_guest_path, strip_windows_verbatim_prefix, KeybindConflict,
+    KeybindOwner, LockedPackage, LockedPatch, LockedRunner, LockedTitle, LockedVfsMount,
+    PluginLockfile, PluginState, ResolvedKeybind, SaveProfileMode, SelectedEntrypoint,
+    LOCKFILE_SCHEMA_VERSION,
 };
 use crate::manifest::{
     CompatVerdict, Entrypoint, EntrypointAbi, EntrypointKind, ExecutionPlane, Manifest,
@@ -78,6 +79,11 @@ impl ResolveOptions {
     ) -> Self {
         let target_str = target.into();
         let host_platform = infer_default_platform(&target_str);
+        let store_root = if host_platform == "windows" {
+            PathBuf::from(r"C:\ProgramData\xmp")
+        } else {
+            PathBuf::from("/var/lib/xmp")
+        };
         Self {
             runner_name: runner_name.into(),
             runner_version,
@@ -95,7 +101,7 @@ impl ResolveOptions {
             allow_untested: true,
             reserved_runner_keys: BTreeMap::new(),
             keybind_overrides: BTreeMap::new(),
-            store_root: PathBuf::from("/var/lib/xmp"),
+            store_root,
         }
     }
 
@@ -105,6 +111,9 @@ impl ResolveOptions {
             runner_name: self.runner_name.clone(),
             runner_version: self.runner_version.clone(),
             host_plugin_abi: self.host_plugin_abi.clone(),
+            plane: self.plane,
+            target: self.target.clone(),
+            platform: self.host_platform.clone(),
             graphics_api: self.graphics_api.clone(),
             title_id: self.title_id.clone(),
             game_version: self.game_version.clone(),
@@ -327,6 +336,7 @@ pub fn resolve_packages(
         }
     });
     let wine_guest_pe = host_platform == "linux" && guest_target == "pe-x86_64";
+    let emit_pe_guest = guest_target == "pe-x86_64";
     let store_base = normalize_host_dir(&opts.store_root);
 
     let mut chord_owners: BTreeMap<String, (String, Vec<KeybindOwner>)> = BTreeMap::new();
@@ -357,11 +367,14 @@ pub fn resolve_packages(
 
         let root_host = match pkg.origin_path() {
             Some(p) if matches!(pkg, PackageSource::Directory { .. }) => normalize_host_dir(p),
-            _ => format!("{store_base}/packages/{id}/{}", manifest.package.version),
+            _ => join_host_path(
+                &store_base,
+                &format!("packages/{id}/{}", manifest.package.version),
+            ),
         };
-        let data_host = format!("{store_base}/plugin_data/{id}");
-        let root_guest = wine_guest_pe.then(|| project_wine_guest_path(&root_host));
-        let data_guest = wine_guest_pe.then(|| project_wine_guest_path(&data_host));
+        let data_host = join_host_path(&store_base, &format!("plugin_data/{id}"));
+        let root_guest = emit_pe_guest.then(|| project_guest_pe_path(&root_host, wine_guest_pe));
+        let data_guest = emit_pe_guest.then(|| project_guest_pe_path(&data_host, wine_guest_pe));
 
         let resolved_settings = match manifest
             .settings
@@ -436,10 +449,10 @@ pub fn resolve_packages(
                 Some(d) => d.to_ascii_lowercase(),
                 None => pkg.entrypoint_sha256(ep.kind, &ep.path)?,
             };
-            let ep_host_path = format!("{root_host}/{}", ep.path);
-            let ep_guest_path = (wine_guest_pe
+            let ep_host_path = join_host_path(&root_host, &ep.path);
+            let ep_guest_path = (emit_pe_guest
                 && matches!(ep.plane, ExecutionPlane::Guest | ExecutionPlane::Portable))
-            .then(|| project_wine_guest_path(&ep_host_path));
+            .then(|| project_guest_pe_path(&ep_host_path, wine_guest_pe));
             let matched_target = resolve_matched_target(&ep.targets, &guest_target);
 
             if ep.kind == EntrypointKind::PatchToml {
@@ -533,8 +546,8 @@ pub fn resolve_packages(
         SaveProfileMode::Vanilla | SaveProfileMode::SidecarCosave => "vanilla",
         SaveProfileMode::IsolatedModdedProfile => "modded",
     };
-    let save_host = format!("{store_base}/saves/{title_id}/{save_dir_sub}");
-    let save_guest = wine_guest_pe.then(|| project_wine_guest_path(&save_host));
+    let save_host = join_host_path(&store_base, &format!("saves/{title_id}/{save_dir_sub}"));
+    let save_guest = emit_pe_guest.then(|| project_guest_pe_path(&save_host, wine_guest_pe));
 
     let graphics_api = if opts.graphics_api.eq_ignore_ascii_case("any") {
         "vulkan".to_string()
@@ -636,11 +649,56 @@ fn resolve_matched_target(declared_targets: &[String], active_guest_target: &str
 }
 
 fn normalize_host_dir(path: &Path) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
+    let stripped = strip_windows_verbatim_prefix(&path.to_string_lossy());
+    let raw = stripped.replace('\\', "/");
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 && bytes[0] == b'/' && bytes[1] == b'/' && bytes.get(2) != Some(&b'/') {
+        let tail = raw.trim_start_matches('/').trim_end_matches('/');
+        return format!("//{tail}");
+    }
     let trimmed = raw.trim_end_matches('/');
     if trimmed.is_empty() {
         "/".to_string()
     } else {
         trimmed.to_string()
+    }
+}
+
+fn join_host_path(base: &str, child: &str) -> String {
+    if base == "/" {
+        format!("/{}", child.trim_start_matches('/'))
+    } else {
+        format!(
+            "{}/{}",
+            base.trim_end_matches('/'),
+            child.trim_start_matches('/')
+        )
+    }
+}
+
+fn project_guest_pe_path(host_path: &str, wine_guest_pe: bool) -> String {
+    if wine_guest_pe {
+        resolve_native_or_wine_guest_path(host_path)
+    } else {
+        let stripped = strip_windows_verbatim_prefix(host_path);
+        let bytes = stripped.as_bytes();
+        let is_sep = |b: u8| b == b'\\' || b == b'/';
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            let win = stripped.replace('/', "\\");
+            if win.len() == 2 {
+                format!("{win}\\")
+            } else {
+                win
+            }
+        } else if bytes.len() >= 2
+            && is_sep(bytes[0])
+            && is_sep(bytes[1])
+            && bytes.get(2).is_none_or(|&b| !is_sep(b))
+        {
+            let tail = stripped.trim_start_matches(['\\', '/']);
+            format!("\\\\{}", tail.replace('/', "\\"))
+        } else {
+            stripped.replace('/', "\\")
+        }
     }
 }

@@ -3,10 +3,12 @@
 //! # Ownership, Threading, and Dataflow
 //! `xmp-core` parses untrusted `manifest.toml` documents, declarative `patches/*.toml` rules,
 //! native PE64/ELF64 binaries, and `.xmp` ZIP archives into owned, validated Rust values
-//! (`Send + Sync + 'static`).Validated [`archive::PackageSource`] objects flow into
+//! (`Send + Sync + 'static`). Validated [`archive::PackageSource`] objects flow into
 //! [`linter::lint_package`] for static binary ABI verification or [`resolver::resolve_packages`]
 //! to emit tamper-evident [`lockfile::PluginLockfile`] plans (`plugins.lock.json`).
+//! Zero-`unsafe` `#[repr(C)]` host and service vtable bindings live in [`abi`].
 
+pub mod abi;
 pub mod archive;
 mod compat;
 pub mod error;
@@ -28,8 +30,10 @@ pub use linter::{
     LintDiagnostic, LintReport, LintSeverity,
 };
 pub use lockfile::{
-    KeybindConflict, KeybindOwner, LockedPackage, PluginLockfile, PluginState, ResolvedKeybind,
-    SaveProfileMode, SelectedEntrypoint,
+    project_wine_guest_path, resolve_native_or_wine_guest_path, strip_windows_verbatim_prefix,
+    KeybindConflict, KeybindOwner, LockedPackage, LockedPatch, LockedRunner, LockedTitle,
+    LockedVfsMount, PluginLockfile, PluginState, ResolvedKeybind, SaveProfileMode,
+    SelectedEntrypoint,
 };
 pub use manifest::{
     CompatReport, CompatVerdict, Compatibility, Entrypoint, EntrypointAbi, EntrypointKind,

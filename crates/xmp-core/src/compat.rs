@@ -6,25 +6,33 @@
 //! [`CompatReport`] diagnostics (`Clone + Send + Sync + 'static`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, XmpError};
 use crate::manifest::{
-    Entrypoint, EntrypointAbi, EntrypointKind, Manifest, TitleCompat, DEFAULT_HOST_PLUGIN_ABI,
-    MANIFEST_SCHEMA_VERSION,
+    Entrypoint, EntrypointAbi, EntrypointKind, ExecutionPlane, Manifest, TitleCompat,
+    DEFAULT_HOST_PLUGIN_ABI, MANIFEST_SCHEMA_VERSION,
 };
+use crate::resolver::ResolveOptions;
 
 /// Host runner and target title properties used to evaluate `[compatibility]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerContext {
-    /// Runner identifier (for example `"sample-native-harness"`).
+    /// Runner identifier (for example `"minixs"` or `"sample-native-harness"`).
     pub runner_name: String,
     /// Runner Semantic Version.
     pub runner_version: Version,
     /// Host XMP plugin ABI version supported by the runner (defaults to `1.0.0`).
     pub host_plugin_abi: Version,
+    /// Execution plane constraint (`ExecutionPlane::Portable` matches any plane).
+    pub plane: ExecutionPlane,
+    /// Binary target constraint (for example `"pe-x86_64"`, `"elf-x86_64"`, or `"*"`).
+    pub target: String,
+    /// Host operating system constraint (for example `"windows"`, `"linux"`, or `"*"`).
+    pub platform: String,
     /// Active presentation graphics API (`"vulkan"`, `"d3d12_swapchain"`, or `"any"`).
     pub graphics_api: String,
     /// Active target title identifier (for example `"00000001"`).
@@ -35,8 +43,14 @@ pub struct RunnerContext {
     pub image_sha256: Option<String>,
 }
 
+fn non_empty_opt(value: impl Into<String>) -> Option<String> {
+    let s = value.into();
+    (!s.trim().is_empty()).then_some(s)
+}
+
 impl RunnerContext {
-    /// Constructs a [`RunnerContext`] with [`DEFAULT_HOST_PLUGIN_ABI`] (`1.0.0`).
+    /// Constructs a [`RunnerContext`] with [`DEFAULT_HOST_PLUGIN_ABI`] (`1.0.0`) and
+    /// unconstrained plane/target/platform wildcards.
     pub fn new(
         runner_name: impl Into<String>,
         runner_version: Version,
@@ -46,9 +60,62 @@ impl RunnerContext {
             runner_name: runner_name.into(),
             runner_version,
             host_plugin_abi: DEFAULT_HOST_PLUGIN_ABI,
+            plane: ExecutionPlane::Portable,
+            target: "*".to_string(),
+            platform: "*".to_string(),
             graphics_api: graphics_api.into(),
             title_id: None,
             game_version: None,
+            image_sha256: None,
+        }
+    }
+
+    /// Preset [`RunnerContext`] for native Windows D3D12 `pe-x86_64` guest runners and launchers
+    /// (such as `MiniXS` / `MiniXS-Launcher` and `Larp`-family forks).
+    ///
+    /// Configures `plane = ExecutionPlane::Guest`, `target = "pe-x86_64"`,
+    /// `platform = "windows"`, and `graphics_api = "d3d12_swapchain"`.
+    pub fn windows_d3d12_guest(
+        runner_name: impl Into<String>,
+        runner_version: Version,
+        title_id: impl Into<String>,
+        game_version: impl Into<String>,
+    ) -> Self {
+        Self {
+            runner_name: runner_name.into(),
+            runner_version,
+            host_plugin_abi: DEFAULT_HOST_PLUGIN_ABI,
+            plane: ExecutionPlane::Guest,
+            target: "pe-x86_64".to_string(),
+            platform: "windows".to_string(),
+            graphics_api: "d3d12_swapchain".to_string(),
+            title_id: non_empty_opt(title_id),
+            game_version: non_empty_opt(game_version),
+            image_sha256: None,
+        }
+    }
+
+    /// Preset [`RunnerContext`] for Vulkan `pe-x86_64` guest runners across Windows or Linux/Wine.
+    ///
+    /// Configures `plane = ExecutionPlane::Guest`, `target = "pe-x86_64"`,
+    /// `platform = host_platform`, and `graphics_api = "vulkan"`.
+    pub fn vulkan_pe_guest(
+        runner_name: impl Into<String>,
+        runner_version: Version,
+        host_platform: impl Into<String>,
+        title_id: impl Into<String>,
+        game_version: impl Into<String>,
+    ) -> Self {
+        Self {
+            runner_name: runner_name.into(),
+            runner_version,
+            host_plugin_abi: DEFAULT_HOST_PLUGIN_ABI,
+            plane: ExecutionPlane::Guest,
+            target: "pe-x86_64".to_string(),
+            platform: host_platform.into(),
+            graphics_api: "vulkan".to_string(),
+            title_id: non_empty_opt(title_id),
+            game_version: non_empty_opt(game_version),
             image_sha256: None,
         }
     }
@@ -59,22 +126,74 @@ impl RunnerContext {
         self
     }
 
+    /// Sets the execution plane constraint.
+    pub fn with_plane(mut self, plane: ExecutionPlane) -> Self {
+        self.plane = plane;
+        self
+    }
+
+    /// Sets the binary target constraint (for example `"pe-x86_64"` or `"elf-x86_64"`).
+    pub fn with_target(mut self, target: impl Into<String>) -> Self {
+        self.target = target.into();
+        self
+    }
+
+    /// Sets the host operating system constraint (`"windows"` or `"linux"`).
+    pub fn with_platform(mut self, platform: impl Into<String>) -> Self {
+        self.platform = platform.into();
+        self
+    }
+
     /// Sets the target title identifier.
     pub fn with_title_id(mut self, title_id: impl Into<String>) -> Self {
-        self.title_id = Some(title_id.into());
+        self.title_id = non_empty_opt(title_id);
         self
     }
 
     /// Sets the target title version string.
     pub fn with_game_version(mut self, game_version: impl Into<String>) -> Self {
-        self.game_version = Some(game_version.into());
+        self.game_version = non_empty_opt(game_version);
         self
     }
 
     /// Sets the target executable SHA-256 hex digest.
     pub fn with_image_sha256(mut self, image_sha256: impl Into<String>) -> Self {
-        self.image_sha256 = Some(image_sha256.into());
+        self.image_sha256 = non_empty_opt(image_sha256);
         self
+    }
+
+    /// Converts this [`RunnerContext`] into [`ResolveOptions`] rooted at `store_root`.
+    pub fn to_resolve_options(&self, store_root: impl Into<PathBuf>) -> ResolveOptions {
+        let plane = if self.plane == ExecutionPlane::Portable {
+            ExecutionPlane::Guest
+        } else {
+            self.plane
+        };
+        let target = if self.target == "*" {
+            if self.platform.eq_ignore_ascii_case("windows") || cfg!(target_os = "windows") {
+                "pe-x86_64".to_string()
+            } else {
+                "elf-x86_64".to_string()
+            }
+        } else {
+            self.target.clone()
+        };
+        let mut opts = ResolveOptions::new(
+            self.runner_name.clone(),
+            self.runner_version.clone(),
+            plane,
+            target,
+            self.graphics_api.clone(),
+        );
+        opts.host_plugin_abi = self.host_plugin_abi.clone();
+        if self.platform != "*" && !self.platform.trim().is_empty() {
+            opts.host_platform = self.platform.clone();
+        }
+        opts.title_id = self.title_id.clone();
+        opts.game_version = self.game_version.clone();
+        opts.image_sha256 = self.image_sha256.clone();
+        opts.store_root = store_root.into();
+        opts
     }
 }
 
@@ -469,6 +588,18 @@ impl Manifest {
             }
         }
 
+        if !self.entrypoints.is_empty()
+            && !self
+                .entrypoints
+                .iter()
+                .any(|ep| entrypoint_matches_ctx(ep, ctx))
+        {
+            incompatible_reasons.push(format!(
+                "no entrypoint matches plane '{}', target '{}', platform '{}', runner '{}'",
+                ctx.plane, ctx.target, ctx.platform, ctx.runner_name
+            ));
+        }
+
         if !incompatible_reasons.is_empty() {
             incompatible_reasons.extend(untested_reasons);
             CompatReport {
@@ -582,4 +713,25 @@ fn validate_kind_abi_pairing(ep: &Entrypoint) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+fn entrypoint_matches_ctx(ep: &Entrypoint, ctx: &RunnerContext) -> bool {
+    let plane_ok = ep.plane == ExecutionPlane::Portable
+        || ctx.plane == ExecutionPlane::Portable
+        || ep.plane == ctx.plane;
+    plane_ok
+        && pattern_list_matches(&ep.runners, &ctx.runner_name)
+        && pattern_list_matches(&ep.targets, &ctx.target)
+        && pattern_list_matches(&ep.platforms, &ctx.platform)
+}
+
+fn pattern_list_matches(patterns: &[String], value: &str) -> bool {
+    value == "*"
+        || patterns.iter().any(|pat| {
+            pat == "*"
+                || pat.eq_ignore_ascii_case(value)
+                || pat
+                    .strip_suffix('*')
+                    .is_some_and(|p| value.to_ascii_lowercase().starts_with(&p.to_ascii_lowercase()))
+        })
 }

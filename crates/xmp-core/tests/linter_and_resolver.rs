@@ -585,3 +585,161 @@ path = "bin/mod.dll"
     assert!(!lint_rep.has_errors());
     assert!(!lint_rep.has_warnings());
 }
+
+#[test]
+fn windows_d3d12_and_vulkan_pe_guest_presets_and_verbatim_unc_path_resolution() {
+    use std::path::PathBuf;
+    use xmp_core::{
+        project_wine_guest_path, resolve_native_or_wine_guest_path, strip_windows_verbatim_prefix,
+        CompatVerdict, RunnerContext,
+    };
+
+    let pe_bytes = build_synthetic_pe64_dll(&["xmp_plugin_init"], &["KERNEL32.dll"]);
+    let pe_sha = sha256_hex(&pe_bytes);
+    let elf_bytes = build_synthetic_elf64_so(&["xmp_plugin_init"], &["libc.so.6"]);
+    let elf_sha = sha256_hex(&elf_bytes);
+
+    let win_pkg = build_in_memory_package(
+        &format!(
+            r#"schema_version = "1.0"
+[package]
+id = "acme.d3d12-overlay"
+name = "Acme D3D12 Overlay"
+version = "1.0.0"
+[compatibility]
+requires_graphics_api = "d3d12_swapchain"
+[compatibility.runners]
+"minixs" = ">=0.1.0"
+[[compatibility.titles]]
+title_id = "00000001"
+game_versions = ["1.0.0"]
+[[entrypoints]]
+slot = "overlay"
+kind = "native_guest"
+abi = "xmp-c11-v1"
+plane = "guest"
+targets = ["pe-x86_64"]
+platforms = ["windows"]
+path = "bin/pe-x86_64/overlay.dll"
+sha256 = "{pe_sha}"
+"#
+        ),
+        &[("bin/pe-x86_64/overlay.dll", pe_bytes)],
+    );
+
+    let elf_only_pkg = build_in_memory_package(
+        &format!(
+            r#"schema_version = "1.0"
+[package]
+id = "acme.linux-only"
+name = "Acme Linux Only"
+version = "1.0.0"
+[[entrypoints]]
+kind = "native_guest"
+abi = "xmp-c11-v1"
+plane = "guest"
+targets = ["elf-x86_64"]
+platforms = ["linux"]
+path = "bin/liblinux.so"
+sha256 = "{elf_sha}"
+"#
+        ),
+        &[("bin/liblinux.so", elf_bytes)],
+    );
+
+    let win_ctx =
+        RunnerContext::windows_d3d12_guest("minixs", Version::new(0, 4, 0), "00000001", "1.0.0");
+    assert_eq!(win_ctx.plane, ExecutionPlane::Guest);
+    assert_eq!(win_ctx.target, "pe-x86_64");
+    assert_eq!(win_ctx.platform, "windows");
+    assert_eq!(win_ctx.graphics_api, "d3d12_swapchain");
+    assert_eq!(
+        win_pkg.manifest().evaluate_compatibility(&win_ctx).verdict,
+        CompatVerdict::Compatible
+    );
+    assert_eq!(
+        elf_only_pkg
+            .manifest()
+            .evaluate_compatibility(&win_ctx)
+            .verdict,
+        CompatVerdict::Incompatible
+    );
+
+    // 1. Verbatim `\\?\C:\Users\...` store_root on native Windows.
+    let verbatim_opts =
+        win_ctx.to_resolve_options(PathBuf::from(r"\\?\C:\Users\Modder\AppData\Local\MiniXS\xmp"));
+    let win_lock =
+        resolve_packages(std::slice::from_ref(&win_pkg), &verbatim_opts).expect("resolve win");
+    assert!(!win_lock.runner.wine_guest_pe);
+    assert_eq!(win_lock.runner.host_platform, "windows");
+    assert_eq!(win_lock.runner.guest_target, "pe-x86_64");
+    assert_eq!(win_lock.runner.host_renderer_target, "pe-x86_64");
+    assert_eq!(
+        win_lock.packages[0].plugin_root_dir_host,
+        "C:/Users/Modder/AppData/Local/MiniXS/xmp/packages/acme.d3d12-overlay/1.0.0"
+    );
+    assert_eq!(
+        win_lock.packages[0].plugin_root_dir_guest.as_deref(),
+        Some(r"C:\Users\Modder\AppData\Local\MiniXS\xmp\packages\acme.d3d12-overlay\1.0.0")
+    );
+    assert_eq!(
+        win_lock.packages[0].selected_entrypoints[0]
+            .guest_path
+            .as_deref(),
+        Some(
+            r"C:\Users\Modder\AppData\Local\MiniXS\xmp\packages\acme.d3d12-overlay\1.0.0\bin\pe-x86_64\overlay.dll"
+        )
+    );
+    assert_eq!(
+        win_lock.title.save_profile_dir_guest.as_deref(),
+        Some(r"C:\Users\Modder\AppData\Local\MiniXS\xmp\saves\00000001\vanilla")
+    );
+
+    // 2. Verbatim UNC `\\?\UNC\nas\mods\...` store_root on native Windows.
+    let unc_opts = win_ctx.to_resolve_options(PathBuf::from(r"\\?\UNC\nas\mods\xmp"));
+    let unc_lock =
+        resolve_packages(std::slice::from_ref(&win_pkg), &unc_opts).expect("resolve unc");
+    assert_eq!(
+        unc_lock.packages[0].selected_entrypoints[0]
+            .guest_path
+            .as_deref(),
+        Some(r"\\nas\mods\xmp\packages\acme.d3d12-overlay\1.0.0\bin\pe-x86_64\overlay.dll")
+    );
+
+    // 3. Direct path helper assertions for drive, verbatim, forward-verbatim, UNC, and Linux->Wine.
+    assert_eq!(
+        strip_windows_verbatim_prefix(r"\\?\C:\Games\Mods"),
+        r"C:\Games\Mods"
+    );
+    assert_eq!(
+        resolve_native_or_wine_guest_path("//?/C:/Users/Modder/mod.dll"),
+        r"C:\Users\Modder\mod.dll"
+    );
+    assert_eq!(
+        project_wine_guest_path(r"\\?\UNC\nas\mods\mod.dll"),
+        r"\\nas\mods\mod.dll"
+    );
+    assert_eq!(
+        resolve_native_or_wine_guest_path("/home/modder/xmp/mod.dll"),
+        r"Z:\home\modder\xmp\mod.dll"
+    );
+
+    // 4. Vulkan PE guest preset across Linux/Wine (`Z:\...`) and native Windows (`C:\...`).
+    let vk_wine_ctx = RunnerContext::vulkan_pe_guest(
+        "sample-wine-runner",
+        Version::new(1, 2, 0),
+        "linux",
+        "00000001",
+        "1.0.0",
+    );
+    assert_eq!(vk_wine_ctx.graphics_api, "vulkan");
+    assert_eq!(vk_wine_ctx.platform, "linux");
+    assert_eq!(vk_wine_ctx.target, "pe-x86_64");
+    assert_eq!(
+        win_pkg
+            .manifest()
+            .evaluate_compatibility(&vk_wine_ctx)
+            .verdict,
+        CompatVerdict::Incompatible
+    );
+}
