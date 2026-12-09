@@ -1,0 +1,25 @@
+[package]
+name = "xmp-core"
+description = "Core manifest, archive, declarative patch, binary linter, and deterministic lockfile resolver for XMP v1.0 packages."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+crc32fast.workspace = true
+miniz_oxide.workspace = true
+object.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

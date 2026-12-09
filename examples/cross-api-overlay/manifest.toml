@@ -1,0 +1,65 @@
+schema_version = "1.0"
+
+[package]
+id = "acme.telemetry-hud"
+name = "Acme Cross-API Telemetry Overlay"
+version = "1.0.0"
+license = "MIT"
+authors = ["Acme Modding Collective"]
+summary = "Submits backend-agnostic 2D vertex/index draw lists via xmp.overlay.v1 across Vulkan and D3D12 swapchains."
+repository = "https://example.invalid/acme/telemetry-hud"
+homepage = "https://example.invalid/acme/telemetry-hud"
+categories = ["ui", "overlay", "diagnostics"]
+
+[compatibility]
+plugin_abi = "^1.0"
+requires_graphics_api = "any"
+
+[compatibility.runners]
+"sample-wine-harness" = ">=1.0.0"
+"sample-native-harness" = ">=1.0.0"
+
+[[compatibility.titles]]
+title_id = "00000001"
+game_versions = ["*"]
+
+[load_order]
+stage = "runtime"
+before = []
+after = []
+
+[permissions]
+memory_patch = false
+native_invoker = false
+input_capture = false
+overlay_ui = true
+display_hdr = false
+vfs_loose_file = false
+vfs_pack_entry = false
+save_mutation = false
+network = false
+host_fs = "none"
+
+[[entrypoints]]
+slot = "hud_overlay"
+kind = "native_guest"
+abi = "xmp-c11-v1"
+plane = "host_renderer"
+targets = ["elf-x86_64"]
+platforms = ["linux"]
+runners = ["*"]
+priority = 100
+path = "bin/elf-x86_64/libtelemetry_hud.so"
+sha256 = "3333333333333333333333333333333333333333333333333333333333333333"
+
+[[entrypoints]]
+slot = "hud_overlay"
+kind = "native_guest"
+abi = "xmp-c11-v1"
+plane = "host_renderer"
+targets = ["pe-x86_64"]
+platforms = ["windows", "linux"]
+runners = ["*"]
+priority = 90
+path = "bin/pe-x86_64/telemetry_hud.dll"
+sha256 = "4444444444444444444444444444444444444444444444444444444444444444"

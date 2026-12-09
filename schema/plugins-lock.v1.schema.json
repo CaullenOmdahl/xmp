@@ -1,0 +1,413 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://xmp-spec.org/schema/plugins-lock.v1.schema.json",
+  "title": "XMP Resolved Launcher-to-Runner Lockfile v1.0",
+  "description": "Formal JSON Schema (Draft 2020-12) for plugins.lock.json passed to runners via --plugin-plan <path>.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "plugin_state",
+    "state_sha256",
+    "runner",
+    "title",
+    "packages"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "plugin_state": {
+      "type": "string",
+      "enum": [
+        "VANILLA",
+        "MODDED"
+      ],
+      "description": "Tamper-evident benchmark and telemetry provenance state."
+    },
+    "state_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Canonical SHA-256 provenance digest of the resolved target image, active packages, patches, and VFS mounts."
+    },
+    "generated_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "runner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "host_platform",
+        "guest_target",
+        "host_renderer_target",
+        "graphics_api",
+        "wine_guest_pe"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "host_platform": {
+          "type": "string",
+          "enum": [
+            "windows",
+            "linux"
+          ]
+        },
+        "guest_target": {
+          "type": "string",
+          "enum": [
+            "pe-x86_64",
+            "elf-x86_64"
+          ]
+        },
+        "host_renderer_target": {
+          "type": "string",
+          "enum": [
+            "pe-x86_64",
+            "elf-x86_64"
+          ]
+        },
+        "graphics_api": {
+          "type": "string",
+          "enum": [
+            "vulkan",
+            "d3d12_swapchain",
+            "none"
+          ]
+        },
+        "wine_guest_pe": {
+          "type": "boolean",
+          "description": "True when guest_target is pe-x86_64 under Wine on Linux, requiring POSIX '/' -> 'Z:\\' path projection for guest-plane entrypoints."
+        }
+      }
+    },
+    "title": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title_id",
+        "game_version",
+        "image_sha256",
+        "save_profile_mode",
+        "save_profile_dir_host"
+      ],
+      "properties": {
+        "title_id": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]{8}$"
+        },
+        "game_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "image_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "save_profile_mode": {
+          "type": "string",
+          "enum": [
+            "vanilla",
+            "sidecar_cosave",
+            "isolated_modded_profile"
+          ]
+        },
+        "save_profile_dir_host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "save_profile_dir_guest": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "packages": {
+      "type": "array",
+      "description": "Topologically ordered list of active resolved XMP packages.",
+      "items": {
+        "$ref": "#/$defs/resolvedPackage"
+      }
+    },
+    "resolved_patches": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/resolvedPatch"
+      },
+      "default": []
+    },
+    "vfs_mounts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/vfsMount"
+      },
+      "default": []
+    }
+  },
+  "$defs": {
+    "resolvedPackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "archive_sha256",
+        "compatibility_verdict",
+        "stage",
+        "permissions",
+        "plugin_root_dir_host",
+        "plugin_data_dir_host",
+        "selected_entrypoints"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "archive_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compatibility_verdict": {
+          "type": "string",
+          "enum": [
+            "Compatible",
+            "Untested"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "pre_loader",
+            "post_loader",
+            "post_init",
+            "runtime"
+          ]
+        },
+        "permissions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "memory_patch": { "type": "boolean" },
+            "native_invoker": { "type": "boolean" },
+            "input_capture": { "type": "boolean" },
+            "overlay_ui": { "type": "boolean" },
+            "display_hdr": { "type": "boolean" },
+            "vfs_loose_file": { "type": "boolean" },
+            "vfs_pack_entry": { "type": "boolean" },
+            "save_mutation": { "type": "boolean" },
+            "network": { "type": "boolean" },
+            "host_fs": {
+              "type": "string",
+              "enum": [
+                "none",
+                "plugin_data_only",
+                "unrestricted"
+              ]
+            }
+          }
+        },
+        "plugin_root_dir_host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "plugin_root_dir_guest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "plugin_data_dir_host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "plugin_data_dir_guest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resolved_settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "default": {}
+        },
+        "resolved_keybinds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "binding"
+            ],
+            "properties": {
+              "binding": {
+                "type": "string",
+                "minLength": 1
+              },
+              "chord_gamepad": {
+                "type": "string"
+              }
+            }
+          },
+          "default": {}
+        },
+        "selected_entrypoints": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/selectedEntrypoint"
+          }
+        }
+      }
+    },
+    "selectedEntrypoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slot",
+        "kind",
+        "abi",
+        "plane",
+        "target",
+        "host_path",
+        "sha256",
+        "priority"
+      ],
+      "properties": {
+        "slot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "native_guest",
+            "vise_asi",
+            "raw_pe_dll",
+            "script_luau",
+            "patch_toml",
+            "vfs_overlay",
+            "reshade_addon"
+          ]
+        },
+        "abi": {
+          "type": "string",
+          "enum": [
+            "xmp-c11-v1",
+            "vise-v1.1",
+            "raw-pe-dll",
+            "vise-luau-v1",
+            "declarative-v1"
+          ]
+        },
+        "plane": {
+          "type": "string",
+          "enum": [
+            "guest",
+            "host_renderer",
+            "launcher",
+            "portable"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "enum": [
+            "pe-x86_64",
+            "elf-x86_64",
+            "*"
+          ]
+        },
+        "host_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guest_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "priority": {
+          "type": "integer"
+        }
+      }
+    },
+    "resolvedPatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package_id",
+        "name",
+        "rva",
+        "expect_hex",
+        "write_hex"
+      ],
+      "properties": {
+        "package_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rva": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expect_hex": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]+$"
+        },
+        "write_hex": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]+$"
+        }
+      }
+    },
+    "vfsMount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "package_id",
+        "virtual_prefix",
+        "host_path",
+        "priority"
+      ],
+      "properties": {
+        "package_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "virtual_prefix": {
+          "type": "string",
+          "minLength": 1
+        },
+        "host_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guest_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "priority": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

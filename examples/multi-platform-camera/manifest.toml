@@ -1,0 +1,111 @@
+schema_version = "1.0"
+
+[package]
+id = "acme.free-camera"
+name = "Acme Multi-Platform Free Camera"
+version = "1.2.0"
+license = "MIT"
+authors = ["Acme Modding Collective"]
+summary = "Deterministic multi-target free-camera controller with PE64, ELF64, and Luau fallback entrypoints."
+repository = "https://example.invalid/acme/free-camera"
+homepage = "https://example.invalid/acme/free-camera"
+categories = ["gameplay", "camera", "utility"]
+update_url = "https://example.invalid/acme/free-camera/releases.json"
+
+[compatibility]
+plugin_abi = "^1.0"
+requires_graphics_api = "any"
+
+[compatibility.runners]
+"sample-wine-harness" = ">=1.0.0"
+"sample-native-harness" = ">=1.0.0"
+
+[[compatibility.titles]]
+title_id = "00000001"
+game_versions = ["1.0.0", "1.1.0"]
+image_sha256 = [
+  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+]
+
+[dependencies]
+
+[optional_dependencies]
+"acme.telemetry-hud" = "^1.0"
+
+[conflicts]
+"acme.legacy-camera-hook" = "*"
+
+[load_order]
+stage = "post_init"
+before = ["acme.telemetry-hud"]
+after = []
+
+[permissions]
+memory_patch = false
+native_invoker = true
+input_capture = true
+overlay_ui = false
+display_hdr = false
+vfs_loose_file = false
+vfs_pack_entry = false
+save_mutation = false
+network = false
+host_fs = "plugin_data_only"
+
+[[keybinds]]
+id = "toggle_freecam"
+label = "Toggle Free Camera"
+default = "F6"
+chord_gamepad = "LB+RThumb"
+description = "Detaches or restores the active gameplay camera rig."
+
+[[keybinds]]
+id = "freeze_simulation"
+label = "Freeze World Step"
+default = "Ctrl+F6"
+chord_gamepad = "LB+Start"
+description = "Pauses simulation delta-time while allowing camera movement."
+
+[[entrypoints]]
+slot = "camera"
+kind = "native_guest"
+abi = "xmp-c11-v1"
+plane = "guest"
+targets = ["pe-x86_64"]
+platforms = ["windows", "linux"]
+runners = ["*"]
+priority = 100
+path = "bin/pe-x86_64/free_camera.dll"
+sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+[[entrypoints]]
+slot = "camera"
+kind = "native_guest"
+abi = "xmp-c11-v1"
+plane = "guest"
+targets = ["elf-x86_64"]
+platforms = ["linux"]
+runners = ["*"]
+priority = 100
+path = "bin/elf-x86_64/libfree_camera.so"
+sha256 = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
+[[entrypoints]]
+slot = "camera"
+kind = "script_luau"
+abi = "vise-luau-v1"
+plane = "portable"
+targets = ["*"]
+platforms = ["windows", "linux"]
+runners = ["*"]
+priority = 10
+path = "scripts/free_camera.luau"
+sha256 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+[settings]
+schema = "config.schema.json"
+
+[settings.defaults]
+move_speed = 12.5
+fov_step_degrees = 2.0
+invert_pitch = false

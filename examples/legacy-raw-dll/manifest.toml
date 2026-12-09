@@ -1,0 +1,54 @@
+schema_version = "1.0"
+
+[package]
+id = "acme.legacy-ultrawide-hook"
+name = "Acme Legacy Ultrawide ASI Wrapper"
+version = "0.9.4"
+license = "MIT"
+authors = ["Acme Legacy Maintainers"]
+summary = "Wraps an unmodified pre-existing Win64 .asi / raw PE hook DLL inside a declarative XMP package without game-folder mutation."
+repository = "https://example.invalid/acme/legacy-ultrawide-hook"
+categories = ["display", "legacy-asi"]
+
+[compatibility]
+plugin_abi = "^1.0"
+requires_graphics_api = "any"
+
+[compatibility.runners]
+"sample-wine-harness" = ">=1.0.0"
+
+[[compatibility.titles]]
+title_id = "00000001"
+game_versions = ["1.0.0"]
+image_sha256 = [
+  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+]
+
+[load_order]
+stage = "post_loader"
+before = []
+after = []
+
+[permissions]
+memory_patch = true
+native_invoker = false
+input_capture = false
+overlay_ui = false
+display_hdr = false
+vfs_loose_file = false
+vfs_pack_entry = false
+save_mutation = false
+network = false
+host_fs = "plugin_data_only"
+
+[[entrypoints]]
+slot = "ultrawide_aspect"
+kind = "raw_pe_dll"
+abi = "raw-pe-dll"
+plane = "guest"
+targets = ["pe-x86_64"]
+platforms = ["windows", "linux"]
+runners = ["*"]
+priority = 50
+path = "bin/pe-x86_64/ultrawide_legacy.asi"
+sha256 = "5555555555555555555555555555555555555555555555555555555555555555"

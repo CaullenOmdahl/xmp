@@ -1,0 +1,73 @@
+schema_version = "1.0"
+
+[package]
+id = "acme.manual-gearbox"
+name = "Acme Manual Gearbox Input Filter"
+version = "1.0.0"
+license = "MIT"
+authors = ["Acme Modding Collective"]
+summary = "Intercepts and masks gamepad B, X, and LB buttons via xmp.input.v1 without recompiling the runner."
+repository = "https://example.invalid/acme/manual-gearbox"
+homepage = "https://example.invalid/acme/manual-gearbox"
+categories = ["gameplay", "input", "vehicles"]
+
+[compatibility]
+plugin_abi = "^1.0"
+requires_graphics_api = "any"
+
+[compatibility.runners]
+"sample-wine-harness" = ">=1.0.0"
+"sample-native-harness" = ">=1.0.0"
+
+[[compatibility.titles]]
+title_id = "00000001"
+game_versions = ["1.0.0"]
+
+[load_order]
+stage = "post_init"
+before = []
+after = []
+
+[permissions]
+memory_patch = false
+native_invoker = false
+input_capture = true
+overlay_ui = false
+display_hdr = false
+vfs_loose_file = false
+vfs_pack_entry = false
+save_mutation = false
+network = false
+host_fs = "none"
+
+[[entrypoints]]
+slot = "gearbox_input"
+kind = "native_guest"
+abi = "xmp-c11-v1"
+plane = "guest"
+targets = ["pe-x86_64"]
+platforms = ["windows", "linux"]
+runners = ["*"]
+priority = 100
+path = "bin/pe-x86_64/manual_gearbox.dll"
+sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+
+[[entrypoints]]
+slot = "gearbox_input"
+kind = "native_guest"
+abi = "xmp-c11-v1"
+plane = "guest"
+targets = ["elf-x86_64"]
+platforms = ["linux"]
+runners = ["*"]
+priority = 100
+path = "bin/elf-x86_64/libmanual_gearbox.so"
+sha256 = "2222222222222222222222222222222222222222222222222222222222222222"
+
+[settings]
+schema = "config.schema.json"
+
+[settings.defaults]
+enabled = true
+require_clutch_lb = true
+max_gear = 6
