@@ -112,6 +112,9 @@ struct ResolveArgs {
     /// Reject `Untested` packages in addition to `Incompatible` packages.
     #[arg(long = "strict-compat")]
     strict_compat: bool,
+    /// Extract `.xmp` archives into `<store>/packages/<id>/<version>` and create `plugin_data` dirs.
+    #[arg(long)]
+    stage: bool,
     /// Output path for the generated `plugins.lock.json`.
     #[arg(short = 'o', long = "output")]
     output: PathBuf,
@@ -170,6 +173,7 @@ fn run(cli: Cli) -> Result<()> {
                 reserve_keys,
                 override_keys,
                 strict_compat,
+                stage,
                 output,
             } = *args;
             let parsed_ver = Version::parse(&runner_version).with_context(|| {
@@ -194,7 +198,7 @@ fn run(cli: Cli) -> Result<()> {
             opts.reserved_runner_keys = parse_reserved_keys(&reserve_keys)?;
             opts.keybind_overrides = parse_override_keys(&override_keys)?;
 
-            cmd_resolve(&store, &opts, &output)
+            cmd_resolve(&store, &opts, stage, &output)
         }
     }
 }
@@ -360,9 +364,32 @@ fn cmd_inspect(file: &Path, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_resolve(store: &Path, opts: &ResolveOptions, output: &Path) -> Result<()> {
+fn cmd_resolve(store: &Path, opts: &ResolveOptions, stage: bool, output: &Path) -> Result<()> {
     let packages = load_packages_from_store(store)?;
     let lockfile = resolve_packages(&packages, opts)?;
+    if stage {
+        for locked in &lockfile.packages {
+            std::fs::create_dir_all(&locked.plugin_data_dir_host).with_context(|| {
+                format!(
+                    "failed creating plugin_data directory '{}'",
+                    locked.plugin_data_dir_host
+                )
+            })?;
+            if let Some(PackageSource::Archive { archive, .. }) = packages
+                .iter()
+                .find(|p| p.manifest().package.id == locked.id)
+            {
+                let dest = Path::new(&locked.plugin_root_dir_host);
+                archive.extract_to(dest).with_context(|| {
+                    format!(
+                        "failed staging archive '{}' into '{}'",
+                        locked.id,
+                        dest.display()
+                    )
+                })?;
+            }
+        }
+    }
     lockfile.write_to_path(output)?;
     println!(
         "Resolved {} package(s) -> {} [state={:?}, sha256={}]",
