@@ -8,6 +8,7 @@
 
 - **Formal Specification (v1.0):** [`SPEC.md`](SPEC.md)
 - **Runner & Launcher Integration Guide (Rust / Win64 D3D12 / Vulkan / C++20):** [`INTEGRATION.md`](INTEGRATION.md)
+- **Mod Authoring, Security & Ecosystem Best Practices:** [`BEST_PRACTICES.md`](BEST_PRACTICES.md)
 - **Zero-Dependency C11 / C++20 ABI Headers:** [`include/xmp_abi.h`](include/xmp_abi.h), [`include/xmp_services.h`](include/xmp_services.h)
 - **Safe Rust SDK & `#[repr(C)]` Host Bindings:** [`crates/xmp-core/`](crates/xmp-core/) (`xmp_core::abi`)
 - **JSON Schemas (Draft 2020-12):** [`schema/manifest.v1.schema.json`](schema/manifest.v1.schema.json), [`schema/plugins-lock.v1.schema.json`](schema/plugins-lock.v1.schema.json)
